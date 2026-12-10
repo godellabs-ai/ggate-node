@@ -44,7 +44,7 @@ Build the @ggate/sdk tarball, verify embedded versions and SHA256SUMS,
 and upload the assets to a GitHub release.
 
 Arguments:
-  <release-tag>          Release tag or version (e.g. v0.5.0 or 0.5.0; normalized to v<version>)
+  <release-tag>          Release tag or version (e.g. v0.6.0 or 0.6.0; normalized to v<version>)
 
 Options:
   --repo OWNER/REPO      GitHub repository (default: inferred from origin, else godellabs-ai/ggate-node)
@@ -343,7 +343,7 @@ main() {
     version="${BASH_REMATCH[1]}"
     tag="v${version}"
   else
-    die "invalid release tag '$raw_tag' (expected e.g. v0.5.0 or 0.5.0)"
+    die "invalid release tag '$raw_tag' (expected e.g. v0.6.0 or 0.6.0)"
   fi
 
   command -v node >/dev/null 2>&1 || die "node is required"
