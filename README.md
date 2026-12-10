@@ -14,9 +14,9 @@ The Python SDK is [godellabs-ai/ggate-python](https://github.com/godellabs-ai/gg
 
 ## Release compatibility
 
-SDK **0.5.0** targets Gödel Gate Console **0.5.0**.
+SDK **0.6.0** targets Gödel Gate Console **0.6.0**.
 Install a release tag rather than the moving default branch. Keep the SDK release selected by your Console when maintaining an older deployment.
-SDK patch releases may advance independently within **0.5.x**. Keep an older SDK release for an older Console and validate minor upgrades together.
+SDK patch releases may advance independently within **0.6.x**. Keep an older SDK release for an older Console and validate minor upgrades together.
 
 ### Microsoft 365 Agents SDK
 
@@ -85,7 +85,7 @@ Remote attachments are metadata-only, and Microsoft-managed internal execution i
 ## Install
 
 ```bash
-npm install git+https://github.com/godellabs-ai/ggate-node.git#v0.5.0
+npm install git+https://github.com/godellabs-ai/ggate-node.git#v0.6.0
 ```
 
 The package compiles on install (`prepare`), so no separate build step is needed. Node 22.19.0+.
