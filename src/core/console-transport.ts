@@ -84,6 +84,9 @@ const TOKEN_SLACK_MS = 60_000;
 // Gateway/proxy statuses worth one transient retry before failing open.
 const GATEWAY_STATUSES = new Set([502, 503, 504]);
 
+/** A `fetch` and the undici dispatcher it must be called with. */
+type TlsFetch = { fetch: typeof fetch; dispatcher: unknown };
+
 export class ConsoleTransport {
   private readonly baseUrl: string;
   private accessToken?: string;
@@ -91,30 +94,41 @@ export class ConsoleTransport {
   private refreshToken?: string;
   private tokenExpiresAt = 0;
   private exchange?: Promise<string>;
-  private dispatcher?: Promise<unknown | undefined>;
+  private tls?: Promise<TlsFetch | undefined>;
 
   constructor(private readonly config: Config) {
     this.baseUrl = (config.consoleUrl ?? "").replace(/\/+$/, "");
   }
 
   /**
-   * An undici `Agent` configured with either an explicit private CA or the opt-in insecure dev
-   * escape hatch. Built lazily and cached; undici is Node's built-in `fetch` backend, so the ignore
-   * comments keep bundlers from trying to resolve it at build time.
+   * undici's own `fetch` with an `Agent` configured for either an explicit private CA or the
+   * opt-in insecure dev escape hatch. Both must come from the undici package: Node's global
+   * `fetch` runs the undici bundled with that Node release, which rejects an `Agent` from another
+   * undici major ("invalid onRequestStart method"). Built lazily and cached; the ignore comments
+   * keep bundlers from trying to resolve undici at build time.
    */
-  private tlsDispatcher(): Promise<unknown | undefined> {
+  private tlsFetch(): Promise<TlsFetch | undefined> {
     if (!this.config.consoleInsecureTls && !this.config.consoleCaCert) return Promise.resolve(undefined);
-    this.dispatcher ??= import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "undici")
-      .then(({ Agent }) => {
+    this.tls ??= import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "undici")
+      .then(({ Agent, fetch: undiciFetch }) => {
         const connect = this.config.consoleCaCert
           ? { ca: fs.readFileSync(this.config.consoleCaCert), rejectUnauthorized: true }
           : { rejectUnauthorized: false };
-        return new Agent({ connect });
+        return { fetch: undiciFetch as unknown as typeof fetch, dispatcher: new Agent({ connect }) };
       })
       .catch((error) => {
         throw new GgateTransportError(`unable to configure Console TLS: ${error}`);
       });
-    return this.dispatcher;
+    return this.tls;
+  }
+
+  /** POST to the Console, through the configured TLS agent when there is one. */
+  private async post(path: string, init: RequestInit): Promise<Response> {
+    const url = `${this.baseUrl}${path}`;
+    const options = { method: "POST", signal: AbortSignal.timeout(this.config.timeoutMs), ...init };
+    const tls = await this.tlsFetch();
+    if (!tls) return fetch(url, options);
+    return tls.fetch(url, { ...options, dispatcher: tls.dispatcher } as RequestInit);
   }
 
   async request(request: Record<string, any>): Promise<Record<string, any>> {
@@ -153,16 +167,13 @@ export class ConsoleTransport {
 
   private async scan(request: Record<string, any>, token: string): Promise<Response> {
     try {
-      return await fetch(`${this.baseUrl}/api/v1/scan`, {
-        method: "POST",
+      return await this.post("/api/v1/scan", {
         headers: {
           "content-type": "application/json",
           authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ event: request.event, redaction: request.redaction }),
-        signal: AbortSignal.timeout(this.config.timeoutMs),
-        dispatcher: await this.tlsDispatcher(),
-      } as RequestInit);
+      });
     } catch (error) {
       throw connectionFailure(this.baseUrl, error);
     }
@@ -232,13 +243,7 @@ export class ConsoleTransport {
 
   private async fetchToken(path: string, headers: Record<string, string>, body?: string): Promise<Response> {
     try {
-      return await fetch(`${this.baseUrl}${path}`, {
-        method: "POST",
-        headers,
-        body,
-        signal: AbortSignal.timeout(this.config.timeoutMs),
-        dispatcher: await this.tlsDispatcher(),
-      } as RequestInit);
+      return await this.post(path, { headers, body });
     } catch (error) {
       throw connectionFailure(this.baseUrl, error);
     }
