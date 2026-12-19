@@ -32,10 +32,12 @@ function wrapTool(tool: any, sdk: Client, framework: string) {
   const invoke = tool.invoke.bind(tool);
   tool.invoke = async (runContext: unknown, input: string, details?: unknown) => {
     const name = tool.name || "tool";
-    await sdk.scanToolCall(name, textify(input), { enforce: sdk.config.mode === "sync", framework });
+    // The model's id for this call, which pairs the call with its result in the Console.
+    const callId = (details as any)?.toolCall?.callId;
+    await sdk.scanToolCall(name, textify(input), { enforce: sdk.config.mode === "sync", framework, call_id: callId });
     const result = await invoke(runContext, input, details);
     const output = textify(result);
-    if (output) await sdk.scanToolResult(name, output, { enforce: sdk.config.mode === "sync", framework });
+    if (output) await sdk.scanToolResult(name, output, { enforce: sdk.config.mode === "sync", framework, call_id: callId });
     return result;
   };
   tool[WRAPPED] = true;

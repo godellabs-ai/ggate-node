@@ -48,6 +48,26 @@ test("sync prompt sends scan_text request", async () => {
   assert.equal(scanTextReq.event.source.model, "gpt-4o");
 });
 
+test("events are numbered when captured, so same-millisecond steps keep their order", async () => {
+  const transport = new FakeTransport();
+  const client = new Client({ mode: "async" }, transport as any);
+
+  // Queued steps and one sent at once (an enforced call) arrive out of capture order.
+  await client.scanPrompt("refund SO-1", { session_id: "s-1" });
+  await client.scanToolCall("get_order", { order_id: "SO-1" }, { session_id: "s-1", call_id: "call_1", enforce: true });
+  await client.scanToolResult("get_order", "paid", { session_id: "s-1", call_id: "call_1" });
+  await client.scanResponse("Refunded.", { session_id: "s-1" });
+  await client.flush();
+
+  const events = transport.requests.filter(r => r.op === "scan_text").map(r => r.event);
+  const stored = [...events].sort((a, b) => a.timestamp.localeCompare(b.timestamp) || a.session.seq - b.session.seq);
+  assert.deepEqual(stored.map(e => e.payload.surface), ["prompt", "mcp_tool", "tool_result", "response"]);
+  const seqs = stored.map(e => e.session.seq);
+  assert.deepEqual(seqs, [...new Set(seqs)].sort((a, b) => a - b));
+  assert.ok(seqs[0] > 1_700_000_000_000_000, "microseconds since the epoch, the Console's scale");
+  assert.deepEqual(stored.map(e => e.session.call_id), [undefined, "call_1", "call_1", undefined]);
+});
+
 test("correlation ids ride in source, not session; usage telemetry on responses", async () => {
   const transport = new FakeTransport();
   const client = new Client({ mode: "sync" }, transport as any);
