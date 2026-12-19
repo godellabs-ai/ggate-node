@@ -248,6 +248,11 @@ export interface ScanOptions {
   subagent_type?: string;
   agent_id?: string;
   agent_type?: string;
+  /**
+   * Tool-call/tool-result-only: the harness's id of the tool call (`tool_call_id`, `toolUseId`, ...),
+   * on both the call and its result, so the Console can pair a result with its call.
+   */
+  call_id?: string;
   /** Tool-call/tool-result-only: MCP server + recognized external service. */
   server?: string;
   service?: string;

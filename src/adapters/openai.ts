@@ -118,6 +118,7 @@ function wrapThreadRuns(runs: any, sdk: Client, framework: string) {
               enforce: sdk.config.mode === "sync",
               framework,
               provider: "openai",
+              call_id: output.tool_call_id,
               conversation_id: threadId,
               request_id: runId,
             });
@@ -170,7 +171,7 @@ async function scanTurn(sdk: Client, request: any, enforce: boolean, meta: Recor
   const newest = Array.isArray(request) ? request[request.length - 1] : undefined;
   if (newest?.role === "tool" || newest?.role === "function") {
     const { model: _model, ...toolMeta } = meta;
-    await sdk.scanToolResult(newest.name || newest.tool_call_id || "tool", inputToText(newest.content), { enforce, ...toolMeta });
+    await sdk.scanToolResult(newest.name || newest.tool_call_id || "tool", inputToText(newest.content), { enforce, call_id: newest.tool_call_id, ...toolMeta });
     return;
   }
   const latest: any = lastUserMessage(request);

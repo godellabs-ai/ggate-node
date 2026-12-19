@@ -14,9 +14,11 @@
  * second source of truth for the same fact, and a chance for the two to disagree.
  *
  * What stays is what only this process knows and the Console reads: the event id
- * (also the retry idempotency key), the client-side timestamp, identity and seat
- * user, session/correlation ids the caller supplied, and the collector metadata the
- * fleet registry is reconciled from — SDK name and version, platform, framework.
+ * (also the retry idempotency key), the client-side timestamp and order number
+ * (`session.seq`), identity and seat user, session/correlation ids the caller
+ * supplied, the tool call id that pairs a call with its result, and the collector
+ * metadata the fleet registry is reconciled from — SDK name and version, platform,
+ * framework.
  */
 
 import os from "node:os";
@@ -42,6 +44,23 @@ const TOKEN_USAGE_KEYS: Array<keyof TokenUsage> = [
 ];
 
 const DEFAULT_SESSION_ID = `node-sdk-${crypto.randomUUID()}`;
+
+let lastSeq = 0;
+
+/**
+ * The capture time and order number (`session.seq`) of the next event, read together.
+ *
+ * The Console orders a session by `(timestamp, seq)`, and timestamps here have millisecond
+ * resolution, so the order number is what orders two events captured in the same millisecond,
+ * however their requests arrive. It follows the Console's own rule: the Unix time in microseconds,
+ * or one more than the last number handed out when that is larger. Numbers grow strictly in capture
+ * order in this process, and continue above an earlier run's as long as the clock did not step back.
+ */
+function nextStamp(): { timestamp: string; seq: number } {
+  const now = Date.now();
+  lastSeq = Math.max(now * 1000, lastSeq + 1);
+  return { timestamp: new Date(now).toISOString(), seq: lastSeq };
+}
 
 export class RuntimeEventBuilder {
   constructor(private readonly config: Config) {}
@@ -145,6 +164,7 @@ export class RuntimeEventBuilder {
   }
 
   private event(phase: string, payload: any, primaryText: string, options: ScanOptions) {
+    const captured = nextStamp();
     const framework = options.framework || "generic";
     const scopedUser = currentUser();
     const user = normalizeUser(options.user !== undefined ? options.user
@@ -160,7 +180,7 @@ export class RuntimeEventBuilder {
     return {
       event: clean({
         id: crypto.randomUUID(),
-        timestamp: new Date().toISOString(),
+        timestamp: captured.timestamp,
         phase,
         identity: clean({
           org_id: this.config.orgId,
@@ -180,6 +200,10 @@ export class RuntimeEventBuilder {
           agent_id: options.agent_id,
           agent_type: options.agent_type,
           session_id: options.session_id || currentSessionId() || DEFAULT_SESSION_ID,
+          // Numbered when captured, so the Console keeps this process's order instead of
+          // numbering events as their requests arrive.
+          seq: captured.seq,
+          call_id: options.call_id || undefined,
           // Only a correlation the caller actually established. A fresh per-event UUID would
           // correlate one event with itself and fill the Console's correlation column with noise.
           correlation_id: options.correlation_id,
