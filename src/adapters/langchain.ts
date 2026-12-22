@@ -11,6 +11,8 @@ interface Run {
   agent_type?: string;
   prompt?: string;
   tool?: string;
+  /** The tool call's arguments, sent with its result to name the record it read. */
+  input?: string;
 }
 
 export function langchainCallback(options: { framework?: string; sdkClient?: Client; session_id?: string; agent_id?: string; agent_type?: string } = {}) {
@@ -92,11 +94,12 @@ export function langchainCallback(options: { framework?: string; sdkClient?: Cli
     async handleToolStart(tool: any, input: string, runId?: string, parentRunId?: string, _tags?: string[], metadata?: Record<string, any>, name?: string) {
       const run = track(runId, parentRunId, metadata);
       run.tool = name || tool?.name || "tool";
+      run.input = input;
       await sdk.scanToolCall(run.tool ?? "tool", input, { enforce: enforce(), framework, request_id: runId, session_id: run.session_id, agent_id: run.agent_id, agent_type: run.agent_type });
     },
     async handleToolEnd(output: unknown, runId?: string) {
       const run = forget(runId);
-      await sdk.scanToolResult(run.tool || "tool", textify(output) || String(output), { enforce: enforce(), framework, request_id: runId, session_id: run.session_id, agent_id: run.agent_id, agent_type: run.agent_type });
+      await sdk.scanToolResult(run.tool || "tool", textify(output) || String(output), { enforce: enforce(), framework, request_id: runId, session_id: run.session_id, agent_id: run.agent_id, agent_type: run.agent_type, input: run.input });
     },
     handleRetrieverStart(_retriever: unknown, _query: string, runId?: string, parentRunId?: string, _tags?: string[], metadata?: Record<string, any>) {
       track(runId, parentRunId, metadata);

@@ -257,6 +257,13 @@ export interface ScanOptions {
   server?: string;
   service?: string;
   server_info?: Record<string, unknown>;
+  /**
+   * Tool-result-only: the call's arguments, as an object or its JSON text. Only the top-level
+   * string and number arguments are sent (strings up to 2,048 characters), so the Console can name
+   * the record the call read (a GitHub issue, a Jira ticket) when the output does not. They are
+   * not stored with the result: the call's own scan keeps its arguments.
+   */
+  input?: unknown;
   /** Tool-result-only: which kind of tool produced the output. */
   kind?: "shell" | "file_read" | "web" | "mcp" | "other";
   /** Tool-result-only execution metadata. `output_len` is needed only for truncated output. */

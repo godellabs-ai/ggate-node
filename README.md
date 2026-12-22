@@ -112,6 +112,12 @@ await scanResponse("Summary text", { framework: "langchain", model: "gpt-4o" });
 const openai = instrument("openai", { client: new OpenAI() });
 ```
 
+When you scan a tool result yourself, pass the call's arguments as `input`:
+`scanToolResult("jira_get_issue", output, { kind: "mcp", server: "jira", input: { issue_key: "OPS-12" } })`.
+The Console uses them to name the record the result came from (a GitHub issue, a Jira ticket) in the
+Data Authority Graph and the event drawer. Only the top-level string and number arguments are sent.
+The LangChain, OpenAI Agents, Semantic Kernel and OpenAI Chat Completions adapters pass them for you.
+
 Framework instrumentation — see [docs/framework-coverage.md](docs/framework-coverage.md) for the
 full matrix of what each adapter hooks and where it can enforce.
 

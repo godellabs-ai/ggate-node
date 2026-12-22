@@ -171,7 +171,11 @@ async function scanTurn(sdk: Client, request: any, enforce: boolean, meta: Recor
   const newest = Array.isArray(request) ? request[request.length - 1] : undefined;
   if (newest?.role === "tool" || newest?.role === "function") {
     const { model: _model, ...toolMeta } = meta;
-    await sdk.scanToolResult(newest.name || newest.tool_call_id || "tool", inputToText(newest.content), { enforce, call_id: newest.tool_call_id, ...toolMeta });
+    // The assistant turn that made this call holds its name and arguments.
+    const call = toolCallOf(request, newest.tool_call_id);
+    await sdk.scanToolResult(newest.name || call?.function?.name || newest.tool_call_id || "tool", inputToText(newest.content), {
+      enforce, call_id: newest.tool_call_id, input: call?.function?.arguments, ...toolMeta,
+    });
     return;
   }
   const latest: any = lastUserMessage(request);
@@ -208,6 +212,16 @@ function recordStream(stream: any, sdk: Client, enforce: boolean, meta: Record<s
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
+}
+
+/** The Chat Completions tool call a `tool` message answers, from an earlier assistant message. */
+function toolCallOf(messages: any[], callId: unknown): any {
+  if (!callId) return undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const call = (messages[i]?.tool_calls ?? []).find((candidate: any) => candidate?.id === callId);
+    if (call) return call;
+  }
+  return undefined;
 }
 
 function inputToText(value: any): string {
