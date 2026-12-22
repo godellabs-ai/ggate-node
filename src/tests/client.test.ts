@@ -128,6 +128,28 @@ test("tool call defaults server to the framework and redacts input", async () =>
   assert.equal(scanTextReq.event.payload.input_summary.auth, "[REDACTED]");
 });
 
+test("a tool result carries the call's identifying arguments, redacted, never a body", async () => {
+  const transport = new FakeTransport();
+  const client = new Client({ mode: "sync", redact: true }, transport as any);
+  const body = "x".repeat(2049);
+
+  await client.scanToolResult("get_file_contents", "#!/bin/sh", {
+    kind: "mcp",
+    server: "github",
+    input: { owner: "acme", repo: "api", path: "deploy.sh", ref: "main", page: 2, content: body, options: { a: 1 }, auth: "token=abc1234567890" },
+  });
+  await client.scanToolResult("jira_get_issue", "{}", { input: '{"issue_key": "OPS-12"}' });
+  await client.scanToolResult("search", "found", { input: "plain text query" });
+  await client.scanToolResult("search", "found");
+
+  const [file, ticket, plain, none] = transport.requests.filter(r => r.op === "scan_text").map(r => r.event.payload);
+  // Top-level strings and numbers name the record; a file body and nested values stay on the call.
+  assert.deepEqual(file.input, { owner: "acme", repo: "api", path: "deploy.sh", ref: "main", page: 2, auth: "[REDACTED]" });
+  assert.deepEqual(ticket.input, { issue_key: "OPS-12" });
+  assert.equal(plain.input, undefined);
+  assert.equal(none.input, undefined);
+});
+
 test("decision parses the detection headline", async () => {
   const transport = {
     async request() {
@@ -560,6 +582,8 @@ test("OpenAI Agents wrapper scans the tools of an agent and its handoffs", async
     transport.requests.filter(r => r.op === "scan_text").map((request) => [request.event.payload.surface, request.event.payload.tool]),
     [["mcp_tool", "get_weather"], ["tool_result", "get_weather"], ["mcp_tool", "refund"], ["tool_result", "refund"]],
   );
+  const weatherResult = transport.requests.find(r => r.op === "scan_text" && r.event.payload.surface === "tool_result");
+  assert.deepEqual(weatherResult!.event.payload.input, { city: "Paris" });
 });
 
 test("OpenAI Agents wrapper stops a blocked tool before it runs", async () => {
@@ -597,4 +621,6 @@ test("Semantic Kernel filters scan prompt and tool", async () => {
   );
 
   assert.ok(transport.requests.filter(r => r.op === "scan_text").length >= 2);
+  const result = transport.requests.find(r => r.op === "scan_text" && r.event.payload.surface === "tool_result");
+  assert.deepEqual(result!.event.payload.input, { input: "x" });
 });

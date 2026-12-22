@@ -36,6 +36,9 @@ const PLATFORM_OS = ({ darwin: "macos", win32: "windows" } as Record<string, str
 const PLATFORM_ARCH = ({ x64: "x86_64", arm64: "aarch64" } as Record<string, string>)[os.arch()] ?? os.arch();
 
 const TOOL_RESULT_KINDS = new Set(["shell", "file_read", "web", "mcp", "other"]);
+// The arguments a tool result carries: enough to name the record its call read, never a file body.
+const MAX_ARGUMENT_CHARS = 2048;
+const MAX_ARGUMENTS = 32;
 const TOKEN_USAGE_KEYS: Array<keyof TokenUsage> = [
   "input_tokens",
   "output_tokens",
@@ -120,6 +123,7 @@ export class RuntimeEventBuilder {
         tool,
         server: options.server,
         service: options.service,
+        input: callArguments(options.input),
         output,
         output_len: options.output_len,
         truncated: options.truncated,
@@ -240,6 +244,30 @@ export class RuntimeEventBuilder {
   }
 }
 
+/**
+ * The top-level string and number arguments of a tool call (an object, or its JSON text), sent with
+ * its result so the Console can name the record the call read (`owner`/`repo`/`issue_number`,
+ * `issueIdOrKey`) when the output does not. Long strings (file contents, message bodies) and nested
+ * values stay on the call's own event.
+ */
+export function callArguments(input: unknown): Record<string, string | number> | undefined {
+  let value = input;
+  if (typeof value === "string") {
+    if (!value.trimStart().startsWith("{")) return undefined;
+    try { value = JSON.parse(value); } catch { return undefined; }
+  }
+  if (value instanceof Map) value = Object.fromEntries(value);
+  if (value == null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const args: Record<string, string | number> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (Object.keys(args).length >= MAX_ARGUMENTS) break;
+    if (typeof item === "string" ? item.length <= MAX_ARGUMENT_CHARS : typeof item === "number" && Number.isFinite(item)) {
+      args[key] = item;
+    }
+  }
+  return Object.keys(args).length ? args : undefined;
+}
+
 /** Coerce a usage object to the wire `TokenUsage` shape, dropping unknown keys. */
 function tokenUsage(value: TokenUsage | undefined): Record<string, number> | undefined {
   if (!value || typeof value !== "object") return undefined;
@@ -261,9 +289,10 @@ function redactPayload(payload: any): { payload: any; count: number } {
       count += redacted.count;
     }
   }
-  if (next.input_summary != null) {
-    const redacted = redactValue(next.input_summary, 0);
-    next.input_summary = redacted.value;
+  for (const key of ["input_summary", "input"]) {
+    if (next[key] == null) continue;
+    const redacted = redactValue(next[key], 0);
+    next[key] = redacted.value;
     count += redacted.count;
   }
   next.attachments = (next.attachments || []).map((attachment: Attachment) => {

@@ -131,10 +131,13 @@ export class TurnGuard {
 
   async scanToolResult(
     tool: string,
+    input: unknown,
     output: string,
     sessionId: string,
   ): Promise<void> {
     const decision = await ggate().scanToolResult(tool, output, {
+      // The issue key the call asked for names the ticket this result came from.
+      input,
       wait: true,
       before_delivery: true,
       kind: "mcp",

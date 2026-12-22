@@ -29,7 +29,7 @@ export function semanticKernelFilters(options: { framework?: string; sdkClient?:
       const output = textify(context?.result?.value ?? context?.result);
       if (!output) return;
       if (isPromptFunction) await sdk.scanResponse(output, { enforce: sdk.config.mode === "sync", framework });
-      else await sdk.scanToolResult(name, output, { enforce: sdk.config.mode === "sync", framework });
+      else await sdk.scanToolResult(name, output, { enforce: sdk.config.mode === "sync", framework, input: context?.arguments });
     },
   };
 }

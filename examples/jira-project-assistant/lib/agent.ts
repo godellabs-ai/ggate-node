@@ -101,7 +101,7 @@ async function buildAgent() {
           config,
         );
         const output = textify(raw);
-        await guard.scanToolResult(mcpTool.name, output, sessionId);
+        await guard.scanToolResult(mcpTool.name, input, output, sessionId);
 
         // Inspect the raw MCP value, not the flattened model-facing string. Depending on the adapter,
         // Jira's issue JSON can live under a nested `text` string and attachment resource blocks can
