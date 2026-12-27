@@ -7,7 +7,9 @@ import { Config } from "../core/config.js";
 import { ConsoleTransport } from "../core/console-transport.js";
 import { Client } from "../core/client.js";
 import { langchainCallback } from "../adapters/langchain.js";
+import { llamaIndexCallback, wrapLlamaIndexLLM } from "../adapters/llamaindex.js";
 import { guardStore } from "../adapters/memory.js";
+import { semanticKernelFilters } from "../adapters/semantic-kernel.js";
 import { environmentIdentity, sanitizeIdentity } from "../core/workload-identity.js";
 const identity = { agentName: "Test", team: "Test" };
 
@@ -97,6 +99,67 @@ test("the model a LangChain call goes to is on its prompt and its answer, not on
   for (const key of ["model", "modelName", "model_name", "modelId", "model_id"]) assert.deepEqual(await drive({ invocation_params: { [key]: "example-model-2" } }), expected("example-model-2"), key);
   assert.deepEqual(await drive(undefined, undefined, { modelName: "example-model-3" }), expected(undefined, "example-model-3"));
   assert.deepEqual(await drive(), expected());
+});
+
+/** A client in sync mode, and the model on each event it sends. */
+function modelRecorder() {
+  const models: any[] = [];
+  const sdkClient = new Client({ ...identity, mode: "sync" }, { async request(r: any) { if (r.op === "scan_text") models.push([r.event.payload.surface, r.event.source.model]); return { verdict: "pass" }; } });
+  return { sdkClient, models };
+}
+
+test("the model of a wrapped LlamaIndex LLM is on its prompt and its answer", async () => {
+  const drive = async (llm: any) => {
+    const { sdkClient, models } = modelRecorder();
+    const wrapped: any = wrapLlamaIndexLLM(llm, { sdkClient });
+    await wrapped.chat({ messages: [{ role: "user", content: "hello" }] });
+    await wrapped.complete({ prompt: "hello" });
+    return models;
+  };
+  const calls = { chat: async () => ({ message: { content: "hi there" } }), complete: async () => ({ text: "hi there" }) };
+  const expected = (model?: string) => [["prompt", model], ["response", model], ["prompt", model], ["response", model]];
+  assert.deepEqual(await drive({ ...calls, metadata: { model: "example-model-1" } }), expected("example-model-1"));
+  assert.deepEqual(await drive(calls), expected());
+  // A model that cannot be read never fails the call.
+  assert.deepEqual(await drive({ ...calls, get metadata() { throw new Error("gone"); } }), expected());
+});
+
+test("a LlamaIndex callback names the model its answer says it came from", async () => {
+  const drive = async (raw?: unknown) => {
+    const { sdkClient, models } = modelRecorder();
+    const callback = llamaIndexCallback({ sdkClient });
+    await callback.onEventStart("llm", { messages: [{ role: "user", content: "hello" }] }, "e");
+    await callback.onEventEnd("llm", { response: { message: { content: "hi there" }, raw } }, "e");
+    return models;
+  };
+  assert.deepEqual(await drive({ model: "example-model-1" }), [["prompt", undefined], ["response", "example-model-1"]]);
+  assert.deepEqual(await drive([{ delta: "hi", raw: { model: "example-model-1" } }, { delta: " there", raw: null }]), [["prompt", undefined], ["response", "example-model-1"]]);
+  for (const raw of [undefined, null, [], { model: 7 }]) assert.deepEqual(await drive(raw), [["prompt", undefined], ["response", undefined]]);
+});
+
+test("the model the Semantic Kernel selects is on the prompt and the answer, not on tools", async () => {
+  class KernelFunctionFromPrompt { name = "ask"; }
+  class KernelFunctionFromMethod { name = "lookup"; }
+  const chat = { metadata: { modelId: "example-model-1" }, getResponse() {} };
+  // The kernel's provider picks the first service that is an instance of the type it is asked for.
+  const embedder = { metadata: { modelId: "example-embedder" } };
+  const select = (services: unknown[], executionSettings?: unknown) => ({ serviceType }: any) => ({ service: services.find((service) => service instanceof serviceType), executionSettings });
+  const drive = async (trySelectService: (query: any) => unknown) => {
+    const { sdkClient, models } = modelRecorder();
+    const filters = semanticKernelFilters({ sdkClient });
+    const kernel = { services: { trySelectService } };
+    const ask = { kernel, function: new KernelFunctionFromPrompt(), renderedPrompt: "hello", result: { value: { text: "hi there", modelId: "example-model-answer" } } };
+    await filters.promptRenderFilter(ask, async () => {});
+    await filters.functionInvocationFilter(ask, async () => {});
+    await filters.functionInvocationFilter({ kernel, function: new KernelFunctionFromMethod(), arguments: {}, result: { value: "found" } }, async () => {});
+    return models;
+  };
+  const expected = (prompt?: string, response = prompt) => [["prompt", prompt], ["response", response], ["mcp_tool", undefined], ["tool_result", undefined]];
+  assert.deepEqual(await drive(select([embedder, chat])), expected("example-model-1"));
+  assert.deepEqual(await drive(select([chat], { modelId: "example-model-2" })), expected("example-model-2"));
+  // Where the selection does not say, the answer does.
+  assert.deepEqual(await drive(select([embedder])), expected(undefined, "example-model-answer"));
+  assert.deepEqual(await drive(() => { throw new Error("gone"); }), expected(undefined, "example-model-answer"));
 });
 
 test("workload metadata allowlists pod and serverless identity without environment credentials", async () => {
