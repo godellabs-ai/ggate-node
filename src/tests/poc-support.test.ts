@@ -78,6 +78,27 @@ test("retrieval and memory scans enforce before delivery and retain child agent 
   await assert.rejects(store.get("memory"));
 });
 
+test("the model a LangChain call goes to is on its prompt and its answer, not on its tools", async () => {
+  const drive = async (extra?: any, metadata?: any, llmOutput?: any) => {
+    const models: any[] = [];
+    const sdk = new Client({ ...identity, mode: "sync" }, { async request(r: any) { if (r.op === "scan_text") models.push([r.event.payload.surface, r.event.source.model]); return { verdict: "pass" }; } });
+    const callback = langchainCallback({ sdkClient: sdk });
+    await callback.handleChatModelStart({}, [[{ role: "user", content: "hello" }]], "chat", undefined, extra, [], metadata);
+    await callback.handleLLMEnd({ generations: [[{ text: "hi there" }]], llmOutput }, "chat");
+    await callback.handleLLMStart({}, ["hello"], "text", undefined, extra, [], metadata);
+    await callback.handleLLMEnd({ generations: [[{ text: "hi there" }]], llmOutput }, "text");
+    await callback.handleToolStart({ name: "lookup" }, "{}", "tool");
+    await callback.handleToolEnd("found", "tool");
+    return models;
+  };
+  const expected = (prompt?: string, response = prompt) => [["prompt", prompt], ["response", response], ["prompt", prompt], ["response", response], ["mcp_tool", undefined], ["tool_result", undefined]];
+  // The name a chat model reports about itself comes before its parameters.
+  assert.deepEqual(await drive({ invocation_params: { model: "other" } }, { ls_model_name: "example-model-1" }), expected("example-model-1"));
+  for (const key of ["model", "modelName", "model_name", "modelId", "model_id"]) assert.deepEqual(await drive({ invocation_params: { [key]: "example-model-2" } }), expected("example-model-2"), key);
+  assert.deepEqual(await drive(undefined, undefined, { modelName: "example-model-3" }), expected(undefined, "example-model-3"));
+  assert.deepEqual(await drive(), expected());
+});
+
 test("workload metadata allowlists pod and serverless identity without environment credentials", async () => {
   const workload = environmentIdentity({ POD_UID: "pod-123", POD_NAMESPACE: "production", AWS_LAMBDA_FUNCTION_NAME: "assistant", AWS_SECRET_ACCESS_KEY: "never collect" });
   assert.equal(workload.kubernetes_pod_uid, "pod-123");
