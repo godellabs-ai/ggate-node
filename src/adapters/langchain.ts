@@ -10,6 +10,7 @@ interface Run {
   agent_id?: string;
   agent_type?: string;
   prompt?: string;
+  model?: string;
   tool?: string;
   /** The tool call's arguments, sent with its result to name the record it read. */
   input?: string;
@@ -63,20 +64,23 @@ export function langchainCallback(options: { framework?: string; sdkClient?: Cli
     handleChainError(_error: unknown, runId?: string) {
       forget(runId);
     },
-    async handleLLMStart(_llm: unknown, prompts: string[], runId?: string, parentRunId?: string, _extra?: unknown, _tags?: string[], metadata?: Record<string, any>) {
+    async handleLLMStart(_llm: unknown, prompts: string[], runId?: string, parentRunId?: string, extra?: Record<string, any>, _tags?: string[], metadata?: Record<string, any>) {
       const raw = (prompts || []).join("\n");
       const run = track(runId, parentRunId, metadata);
       run.prompt = raw;
-      await sdk.scanPrompt(templateUserText(raw), { enforce: enforce(), framework, request_id: runId, session_id: run.session_id, agent_id: run.agent_id, agent_type: run.agent_type });
+      run.model = calledModel(extra, metadata);
+      await sdk.scanPrompt(templateUserText(raw), { enforce: enforce(), framework, model: run.model, request_id: runId, session_id: run.session_id, agent_id: run.agent_id, agent_type: run.agent_type });
     },
-    async handleChatModelStart(_llm: unknown, messages: any[][], runId?: string, parentRunId?: string, _extra?: unknown, _tags?: string[], metadata?: Record<string, any>) {
+    async handleChatModelStart(_llm: unknown, messages: any[][], runId?: string, parentRunId?: string, extra?: Record<string, any>, _tags?: string[], metadata?: Record<string, any>) {
       const run = track(runId, parentRunId, metadata);
+      run.model = calledModel(extra, metadata);
       for (const batch of messages || []) {
         const latest: any = lastUserMessage(batch);
         if (latest === undefined) continue; // a later step of this turn: handleToolEnd scanned its results
         await sdk.scanPrompt(textify(latest.content ?? latest), {
           enforce: enforce(),
           framework,
+          model: run.model,
           request_id: runId,
           session_id: run.session_id, agent_id: run.agent_id, agent_type: run.agent_type,
           attachments: extractAttachments(latest, sdk),
@@ -86,7 +90,7 @@ export function langchainCallback(options: { framework?: string; sdkClient?: Cli
     async handleLLMEnd(output: any, runId?: string) {
       const run = forget(runId);
       const text = stripPromptEcho(llmOutputToText(output), run.prompt);
-      if (text) await sdk.scanResponse(text, { enforce: enforce(), framework, request_id: runId, session_id: run.session_id, agent_id: run.agent_id, agent_type: run.agent_type, ...reasoningOf(output) });
+      if (text) await sdk.scanResponse(text, { enforce: enforce(), framework, model: run.model ?? modelName(output?.llmOutput), request_id: runId, session_id: run.session_id, agent_id: run.agent_id, agent_type: run.agent_type, ...reasoningOf(output) });
     },
     handleLLMError(_error: unknown, runId?: string) {
       forget(runId);
@@ -119,6 +123,21 @@ export function langchainCallback(options: { framework?: string; sdkClient?: Cli
       forget(runId);
     },
   };
+}
+
+/** The model in a call's parameters, under whichever name its provider's integration uses. */
+function modelName(params: any): string | undefined {
+  return [params?.model, params?.modelName, params?.model_name, params?.modelId, params?.model_id].find((name) => typeof name === "string" && name);
+}
+
+/**
+ * The model a call goes to. `ls_model_name` is the name every LangChain chat model reports about
+ * itself. A tool call or its result is not the model's, so those events go without one, as in the
+ * OpenAI adapter.
+ */
+function calledModel(extra?: Record<string, any>, metadata?: Record<string, any>): string | undefined {
+  const named = metadata?.ls_model_name;
+  return typeof named === "string" && named ? named : modelName(extra?.invocation_params);
 }
 
 function llmOutputToText(output: any): string {
