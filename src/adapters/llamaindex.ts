@@ -1,6 +1,6 @@
 import { Client } from "../core/client.js";
 import { getClient } from "../index.js";
-import { extractAttachments, lastUserMessage, reasoningOf, textify } from "./common.js";
+import { extractAttachments, lastUserMessage, readModel, reasoningOf, textify } from "./common.js";
 
 export function llamaIndexCallback(options: { framework?: string; sdkClient?: Client } = {}) {
   const sdk = options.sdkClient ?? getClient();
@@ -17,7 +17,13 @@ export function llamaIndexCallback(options: { framework?: string; sdkClient?: Cl
     async onEventEnd(eventType: unknown, payload: any, eventId?: string) {
       if (String(eventType).toLowerCase() !== "llm") return;
       const text = textify(payload?.response?.message?.content ?? payload?.response ?? payload);
-      if (text) await sdk.scanResponse(text, { enforce: sdk.config.mode === "sync", framework, request_id: String(eventId || "") });
+      // LlamaIndex.TS events never name the LLM, so only the provider's own response can, and the prompt
+      // goes without a model. `wrapLlamaIndexLLM` sends it with both.
+      const model = readModel(() => {
+        const raw = payload.response.raw;
+        return Array.isArray(raw) ? raw[0].raw.model : raw.model; // the chunks of a streamed answer
+      });
+      if (text) await sdk.scanResponse(text, { enforce: sdk.config.mode === "sync", framework, model, request_id: String(eventId || "") });
     },
   };
 }
@@ -42,16 +48,18 @@ export function wrapLlamaIndexLLM<T extends object>(llm: T, options: { framework
         const request = prop === "chat" ? params?.messages : params?.prompt;
         const latest = prop === "chat" ? lastUserMessage(request) : request;
         if (prop === "chat" && latest === undefined) return value.call(target, params, ...rest);
+        const model = readModel(() => (target as any).metadata.model);
         await sdk.scanPrompt(textify((latest as any)?.content ?? latest), {
           enforce: sdk.config.mode === "sync",
           framework,
+          model,
           attachments: extractAttachments(latest, sdk),
         });
         const result = await value.call(target, params, ...rest);
         // Streaming results are returned untouched; their text is not available until consumed.
         if (result && typeof result[Symbol.asyncIterator] === "function") return result;
         const text = textify(result?.message?.content ?? result?.text);
-        if (text) await sdk.scanResponse(text, { enforce: sdk.config.mode === "sync", framework, ...reasoningOf(result?.raw ?? result) });
+        if (text) await sdk.scanResponse(text, { enforce: sdk.config.mode === "sync", framework, model, ...reasoningOf(result?.raw ?? result) });
         return result;
       };
     },

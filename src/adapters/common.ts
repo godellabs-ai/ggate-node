@@ -273,6 +273,19 @@ export function stripPromptEcho(response: string, prompt?: string): string {
   return text.trim();
 }
 
+/**
+ * The model name `read` finds, if any. What it reads differs between framework releases, so an error
+ * there never reaches the app's call.
+ */
+export function readModel(read: () => unknown): string | undefined {
+  try {
+    const name = read();
+    return typeof name === "string" && name ? name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The model's reasoning when the provider returns it (`reasoning_content` / `reasoning`). */
 export function reasoningOf(result: any): { thinking?: string; thinking_len?: number } {
   const parts: string[] = [];

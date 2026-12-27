@@ -3,6 +3,7 @@ import test from "node:test";
 import { Client, GgateAgentContainedError, GgateBlockedError, instrumentOpenAI, langchainCallback, withSession } from "../index.js";
 import { extractAttachments, stripPromptEcho, templateUserText, wrapRunMethods } from "../adapters/common.js";
 import { llamaIndexCallback } from "../adapters/llamaindex.js";
+import { semanticKernelFilters } from "../adapters/semantic-kernel.js";
 
 class Console {
   events: any[] = [];
@@ -94,6 +95,75 @@ test("LlamaIndex records the model call only", async () => {
   await handler.onEventStart("llm", { messages: [{ role: "user", content: "q" }] }, "2");
   await handler.onEventEnd("llm", { response: "a" }, "2");
   assert.deepEqual(console.texts(), ["q", "a"]);
+});
+
+class KernelFunctionFromPrompt { name = "ask"; }
+class KernelFunctionFromMethod { name = "ticks"; }
+
+/** A streaming call the way the kernel makes it: the filters return first, and iterating renders the prompt. */
+async function* invokeStreaming(console: Console, chunks: any[], fn: object = new KernelFunctionFromPrompt(), onClose = () => {}) {
+  const filters = semanticKernelFilters({ sdkClient: client(console) });
+  const context: any = { function: fn, arguments: {}, result: { function: fn } };
+  await filters.functionInvocationFilter(context, async () => {
+    context.result.value = (async function* () {
+      try {
+        if (fn instanceof KernelFunctionFromPrompt) await filters.promptRenderFilter({ function: fn, renderedPrompt: "q" }, async () => {});
+        yield* chunks;
+      } finally { onClose(); }
+    })();
+  });
+  yield* context.result.value;
+}
+
+const update = (text: string, choiceIndex = 0) => ({ role: "assistant", text, choiceIndex, modelId: "m-answer" });
+
+test("Semantic Kernel: a streamed answer is recorded as text, after its prompt and when it ends", async () => {
+  const console = new Console();
+  const chunks = [update(""), update("the "), update("an", 1), update("answer"), update("other", 1)];
+  const seen = [];
+  for await (const chunk of invokeStreaming(console, chunks)) {
+    assert.deepEqual(console.texts(), ["q"]);
+    seen.push(chunk);
+  }
+  assert.deepEqual(seen, chunks);
+  assert.deepEqual(console.texts(), ["q", "the answer\nanother"]);
+  assert.equal(console.events[1].source.model, "m-answer");
+});
+
+test("Semantic Kernel: a block on a streamed answer is thrown after its last chunk", async () => {
+  const console = new Console();
+  const seen: string[] = [];
+  await assert.rejects(async () => {
+    for await (const chunk of invokeStreaming(console, [update("the "), update("answer")])) {
+      seen.push(chunk.text);
+      console.locked = true;
+    }
+  }, GgateBlockedError);
+  assert.deepEqual(seen, ["the ", "answer"]);
+});
+
+test("Semantic Kernel: a stream left early is closed and its answer not recorded", async () => {
+  const console = new Console();
+  let closed = false;
+  for await (const _ of invokeStreaming(console, [update("the "), update("answer")], undefined, () => { closed = true; })) break;
+  assert.equal(closed, true);
+  assert.deepEqual(console.texts(), ["q"]);
+});
+
+test("Semantic Kernel: a streaming plugin function records its result as text", async () => {
+  const console = new Console();
+  for await (const _ of invokeStreaming(console, ["tick ", "tock"], new KernelFunctionFromMethod()));
+  assert.deepEqual(console.surfaces(), ["mcp_tool", "tool_result"]);
+  assert.equal(console.events[1].payload.output, "tick tock");
+});
+
+test("Semantic Kernel: a tool is recorded by the name in its metadata", async () => {
+  const console = new Console();
+  const { functionInvocationFilter } = semanticKernelFilters({ sdkClient: client(console) });
+  const named = (fn: object) => functionInvocationFilter({ function: fn, arguments: {}, result: { value: "sunny" } }, async () => {});
+  await named({ metadata: { name: "weather", pluginName: "home" } });
+  await named({ name: "time" });
+  assert.deepEqual(console.events.map((event) => event.payload.tool), ["weather", "weather", "time", "time"]);
 });
 
 const openai = (create: (params: any) => any) => ({ chat: { completions: { create } } });
