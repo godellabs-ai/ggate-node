@@ -85,8 +85,11 @@ Remote attachments are metadata-only, and Microsoft-managed internal execution i
 ## Install
 
 ```bash
-npm install git+https://github.com/godellabs-ai/ggate-node.git#v0.8.1
+npm install --allow-git=root "git+https://github.com/godellabs-ai/ggate-node.git#v0.8.1"
 ```
+
+npm 12 and later block packages from git by default. Add `allow-git=root` to your project's
+`.npmrc` so later `npm install` and `npm ci` runs work too.
 
 The package compiles on install (`prepare`), so no separate build step is needed. Node 22.19.0+.
 
