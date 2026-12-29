@@ -80,6 +80,8 @@ The example consumes the SDK from the repo root (`"@ggate/sdk": "file:../.."`), 
 `src/` show up here after `npm run dev` rebuilds it. To run it against the published SDK
 instead, swap that dependency for
 `git+https://github.com/godellabs-ai/ggate-node.git` and drop the `build:sdk` step.
+npm 12 and later block packages from git by default, so also add `allow-git=root` to an
+`.npmrc` in this folder.
 
 For local development, `npm run dev` gives `GGATE_*` values declared in this
 project's `.env.local`/`.env` precedence over stale values inherited from the
