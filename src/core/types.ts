@@ -180,9 +180,8 @@ export interface Decision {
   detection?: DetectionSummary;
   detection_url?: string;
   /**
-   * What to tell the agent about a package or a downloaded file. Present only when that alone decided
-   * a `warn` (the agent decides what to do) or a `block` (it asks the user). Absent from Consoles
-   * before 0.9.0.
+   * What to tell the agent about a file it downloaded. Present only when that alone decided a `warn`
+   * (the agent decides what to do) or a `block` (it asks the user). Absent from Consoles before 0.9.0.
    */
   agent_notice?: string;
   console_outage_action?: "allow" | "block";
@@ -257,8 +256,10 @@ export interface ScanOptions {
   agent_id?: string;
   agent_type?: string;
   /**
-   * Tool-call/tool-result-only: the harness's id of the tool call (`tool_call_id`, `toolUseId`, ...),
-   * on both the call and its result, so the Console can pair a result with its call.
+   * Tool-result-only: the call's arguments, as an object or its JSON text. Only the top-level
+   * string and number arguments are sent (strings up to 2,048 characters), so the Console can name
+   * the record the call read (a GitHub issue, a Jira ticket) when the output does not. They are
+   * not stored with the result: the call's own scan keeps its arguments.
    */
   call_id?: string;
   /** Tool-call/tool-result-only: MCP server + recognized external service. */

@@ -178,8 +178,8 @@ export class Client {
     inputSummary: unknown,
     options: ScanOptions & { enforce?: boolean } = {},
   ): Promise<Decision> {
-    const { event, redaction, toolInput } = this.builder.toolCall(tool, inputSummary, options);
-    const decision = await this.sendOrQueue(event, redaction, this.config.mode === "sync" || Boolean(options.enforce), { tool_input: toolInput });
+    const { event, redaction } = this.builder.toolCall(tool, inputSummary, options);
+    const decision = await this.sendOrQueue(event, redaction, this.config.mode === "sync" || Boolean(options.enforce));
     return this.finish(decision, options.enforce);
   }
 
@@ -243,7 +243,7 @@ export class Client {
       console.warn(`[ggate] downloaded file not scanned for malware: ${error instanceof Error ? error.message : String(error)}`);
     }
     const { event, redaction } = this.builder.file(filename, { ...metadata, action: "write", content_len: download?.size });
-    const decision = await this.sendOrQueue(event, redaction, this.config.mode === "sync" || Boolean(options.enforce), { downloads: download && [download] });
+    const decision = await this.sendOrQueue(event, redaction, this.config.mode === "sync" || Boolean(options.enforce), download && [download]);
     return this.finish(decision, options.enforce);
   }
 
@@ -322,16 +322,11 @@ export class Client {
     return JSON.stringify([event.identity.user?.trim().toLowerCase() ?? null, framework]);
   }
 
-  private async sendOrQueue(
-    event: any,
-    redaction: any,
-    wait: boolean,
-    extras: { tool_input?: unknown; downloads?: Attachment[] } = {},
-  ): Promise<Decision> {
+  private async sendOrQueue(event: any, redaction: any, wait: boolean, downloads?: Attachment[]): Promise<Decision> {
     if (!this.config.enabled) return passDecision();
     const identity = await this.workload;
     if (Object.keys(identity).length) event.workload_identity = { ...identity };
-    const request = { op: "scan_text", event, redaction, ...extras };
+    const request = { op: "scan_text", event, redaction, downloads };
     const subject = this.subject(event);
     if (!wait && !this.locks.has(subject)) {
       this.queue.submit(request);

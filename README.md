@@ -250,29 +250,12 @@ Document intelligence can also include `file_classification` (provider-qualified
 `status`, and `gate_sensitivity_available`) and `taxonomy.topic.resolution` (topic uncertainty
 and resolution provenance). An `unavailable` file-classification status is not a clean result.
 
-## Package checks and downloaded files
+## Downloaded files
 
-The Console can look up the packages an agent installs in a vulnerability database, and scan the files
-it downloads for malware. Both need Console 0.9.0 or later, and the policies are off until an
-administrator turns them on in the Console. An older Console ignores the fields described here.
-
-**Packages** are read from install commands (`scanShell`), from dependency files, Dockerfiles and
-similar files the agent writes (`scanFile` with `action: "write"` and `content`), and from tool calls
-and their results. In a tool call, the Console finds the command or the file by its argument name. If
-your input summary is plain text, pass the arguments as `input` too:
-
-```ts
-const decision = await scanToolCall("run_command", "install left-pad", {
-  input: { command: "npm install left-pad@1.0.0" },
-});
-```
-
-Only the command, or the path and content of a written file, is sent from `input`. It is not stored.
-Any other call sends nothing extra, and arguments above 1 MiB are left out. Adapters that scan tool
-calls pass `input` for you.
-
-**Downloaded files** are scanned when you call `scanDownload`, with a path or with the content. Call it
-before the file is opened, unpacked or run:
+The Console can scan the files an agent downloads for malware. This needs Console 0.9.0 or later, and it
+is off until an administrator turns on its policy in the Console. An older Console records the same
+events without the scan. No adapter does this by itself: call `scanDownload` where your application saves
+a download, before the file is opened, unpacked or run, with its path or its content:
 
 ```ts
 import { scanDownload } from "@ggate/sdk";
@@ -285,7 +268,7 @@ await scanDownload({ content: bytes, filename: "tool.tar.gz" }, { url, enforce: 
 - The file's bytes are sent even when `GGATE_CAPTURE_FILE_TEXT` is off, because you asked for this file
   to be scanned. `GGATE_REDACT` masks the URL but not the bytes.
 - At most the first 16 MiB is sent, so a larger file is scanned in part. The size and SHA-256 are those
-  of the whole file.
+  of the whole file. The Console does not store the file.
 - It waits like `scanFile`: in `sync` mode, or with `enforce: true`. In `async` mode the bytes stay in
   memory until they are sent.
 - A download scan waits up to 30 seconds, or `GGATE_TIMEOUT_MS` if that is longer, because the file has to
@@ -293,15 +276,10 @@ await scanDownload({ content: bytes, filename: "tool.tar.gz" }, { url, enforce: 
 - If the file cannot be read, the SDK logs a warning and sends only its path. The file is then not
   scanned for malware.
 
-**`decision.agent_notice`** is text for the agent. It is present only when a package or a downloaded
-file alone decided the verdict. On `warn`, the agent is told and decides by itself. On `block`, the
-action is stopped and the agent has to ask the user; the message of `GgateBlockedError` is then the
-notice. A policy set to Monitor returns `pass` without a notice.
-
-In `sync` mode the OpenAI Agents, Semantic Kernel and OpenAI adapters add the notice of a `warn` to the
-tool result the model reads. The other adapters cannot: call `scanToolCall` in your tool and add
-`decision.agent_notice` to what the tool returns. See
-[docs/framework-coverage.md](docs/framework-coverage.md#package-and-download-notices).
+`decision.agent_notice` is text for the agent. It is present only when the downloaded file alone decided
+the verdict. On `warn`, nothing is stopped: add the notice to what the model reads next, and the agent
+decides what to do. On `block`, the file must not be used and the agent has to ask the user; the message
+of `GgateBlockedError` is then the notice. A policy set to Monitor returns `pass` without a notice.
 
 ## Latency and failure semantics
 

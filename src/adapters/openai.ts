@@ -1,6 +1,6 @@
 import { Client } from "../core/client.js";
 import { getClient } from "../index.js";
-import { extractAttachments, lastUserMessage, reasoningOf, textify, withNotices } from "./common.js";
+import { extractAttachments, lastUserMessage, reasoningOf, textify } from "./common.js";
 import fs from "node:fs";
 
 export function instrumentOpenAI<T extends object>(
@@ -113,9 +113,8 @@ function wrapThreadRuns(runs: any, sdk: Client, framework: string) {
     },
     submitToolOutputs: runs.submitToolOutputs
       ? async (threadId: string, runId: string, params: any, ...rest: any[]) => {
-          const outputs: any[] = [];
           for (const output of params?.tool_outputs || []) {
-            const decision = await sdk.scanToolResult(output.tool_call_id || "tool", inputToText(output.output), {
+            await sdk.scanToolResult(output.tool_call_id || "tool", inputToText(output.output), {
               enforce: sdk.config.mode === "sync",
               framework,
               provider: "openai",
@@ -123,9 +122,8 @@ function wrapThreadRuns(runs: any, sdk: Client, framework: string) {
               conversation_id: threadId,
               request_id: runId,
             });
-            outputs.push({ ...output, output: withNotices(output.output, decision) });
           }
-          return runs.submitToolOutputs(threadId, runId, outputs.length ? { ...params, tool_outputs: outputs } : params, ...rest);
+          return runs.submitToolOutputs(threadId, runId, params, ...rest);
         }
       : undefined,
   };
@@ -137,8 +135,7 @@ function wrapChat(chat: any, sdk: Client, framework: string) {
     completions: {
       ...chat.completions,
       create: (params: any, ...rest: any[]) =>
-        modelCall(sdk, framework, params?.messages ?? [], params, (messages) =>
-          chat.completions.create(messages ? { ...params, messages } : params, ...rest)),
+        modelCall(sdk, framework, params?.messages ?? [], params, () => chat.completions.create(params, ...rest)),
     },
   };
 }
@@ -158,40 +155,34 @@ function sessionOf(params: any): { session_id?: string } {
   return sessionId ? { session_id: String(sessionId) } : {};
 }
 
-/** `call` receives the messages to send in place of the request's own when a notice was added to them. */
-async function modelCall(sdk: Client, framework: string, request: any, params: any, call: (messages?: any[]) => Promise<any>) {
+async function modelCall(sdk: Client, framework: string, request: any, params: any, call: () => Promise<any>) {
   const enforce = sdk.config.mode === "sync";
   const meta = { framework, provider: "openai", model: params?.model, ...sessionOf(params) };
-  const result = await call(await scanTurn(sdk, request, enforce, meta));
+  await scanTurn(sdk, request, enforce, meta);
+  const result = await call();
   if (result && typeof result[Symbol.asyncIterator] === "function") return recordStream(result, sdk, enforce, meta);
   const text = responseToText(result);
   if (text) await sdk.scanResponse(text, { enforce, ...meta, ...reasoningOf(result) });
   return result;
 }
 
-/**
- * Scan what this model call adds to the conversation: a new user turn or a tool result. Returns the
- * messages with a tool result's notice added, and undefined when there is none. The caller's own
- * messages are never changed.
- */
-async function scanTurn(sdk: Client, request: any, enforce: boolean, meta: Record<string, any>): Promise<any[] | undefined> {
+/** Scan what this model call adds to the conversation: a new user turn or a tool result. */
+async function scanTurn(sdk: Client, request: any, enforce: boolean, meta: Record<string, any>) {
   const newest = Array.isArray(request) ? request[request.length - 1] : undefined;
   if (newest?.role === "tool" || newest?.role === "function") {
     const { model: _model, ...toolMeta } = meta;
     // The assistant turn that made this call holds its name and arguments.
     const call = toolCallOf(request, newest.tool_call_id);
-    const decision = await sdk.scanToolResult(newest.name || call?.function?.name || newest.tool_call_id || "tool", inputToText(newest.content), {
+    await sdk.scanToolResult(newest.name || call?.function?.name || newest.tool_call_id || "tool", inputToText(newest.content), {
       enforce, call_id: newest.tool_call_id, input: call?.function?.arguments, ...toolMeta,
     });
-    const content = withNotices(newest.content, decision);
-    return content === newest.content ? undefined : [...request.slice(0, -1), { ...newest, content }];
+    return;
   }
   const latest: any = lastUserMessage(request);
-  if (latest === undefined) return undefined;
+  if (latest === undefined) return;
   const text = inputToText(typeof latest === "object" && latest !== null && "content" in latest ? latest.content : latest);
   const attachments = extractAttachments(latest, sdk);
   if (text || attachments.length) await sdk.scanPrompt(text, { enforce, attachments, ...meta });
-  return undefined;
 }
 
 function chunkText(chunk: any): string {

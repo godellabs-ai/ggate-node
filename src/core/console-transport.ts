@@ -177,12 +177,7 @@ export class ConsoleTransport {
           authorization: `Bearer ${token}`,
         },
         signal: AbortSignal.timeout(Math.max(this.config.timeoutMs, request.downloads ? DOWNLOAD_TIMEOUT_MS : 0)),
-        body: JSON.stringify({
-          event: request.event,
-          redaction: request.redaction,
-          tool_input: request.tool_input,
-          downloads: request.downloads,
-        }),
+        body: JSON.stringify({ event: request.event, redaction: request.redaction, downloads: request.downloads }),
       });
     } catch (error) {
       throw connectionFailure(this.baseUrl, error);

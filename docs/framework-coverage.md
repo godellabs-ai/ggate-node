@@ -46,28 +46,6 @@ conversation.
 - Phidata provides built-in monitoring, but that sends to Phidata. The SDK wraps agent run methods
   so events still flow through Godel's Gate.
 
-## Package and Download Notices
-
-When a vulnerable package or a downloaded file alone decides a verdict, the decision carries
-`agent_notice`, a text for the agent (Console 0.9.0 or later). On a block, the error an adapter throws
-has the notice as its message. On a warn in sync mode, the Node.js adapters do this:
-
-| Framework | Notice of a warn |
-|---|---|
-| OpenAI Agents SDK | Added to the tool's result, for the call and for the result. A tool with an `outputSchema` keeps its result as it is. |
-| Semantic Kernel | Added to the function's result, for the call and for the result. A streamed result is left as it is: the kernel streams to the application, not to a model. |
-| OpenAI Chat Completions | The result's notice is added to the newest `tool` message of the request. Your own message list is not changed. The wrapper does not see the call before your code runs it. |
-| OpenAI Assistants | The result's notice is added to that output in `submitToolOutputs`. |
-| OpenAI Responses | Not added. The wrapper does not scan tool outputs in `input`. |
-| LangChain, LangGraph | Not added. A callback cannot change a tool's result. |
-| LlamaIndex, AutoGen | Not added. The adapters do not scan tool calls. |
-
-A text result is followed by the notice. A list of content parts gets one more text part. Any other
-result becomes its JSON text followed by the notice. A result without a notice is never changed.
-
-Where the notice is not added, call `scanToolCall` in your tool before it acts, and add
-`decision.agent_notice` to what the tool returns.
-
 ## Important Limitations
 
 - Streaming token-by-token blocking is not implemented yet. Streaming wrappers audit the completed
@@ -77,6 +55,7 @@ Where the notice is not added, call `scanToolCall` in your tool before it acts, 
 - Generated files are captured when they pass through visible file APIs or framework payloads. If a
   framework writes directly to disk without an event or API object, the customer must call
   `scan_file(...)` or attach generated-file metadata manually.
+- Files an agent downloads are scanned for malware only when the application calls `scanDownload(...)`.
 - Python-only frameworks are intentionally not exposed as Node adapters.
 - SDK events emit `agent_source: "agent-framework"`; the precise framework remains in
   `collector.labels.framework` and `source.client` for connector/UI resolution.

@@ -99,9 +99,8 @@ export function langchainCallback(options: { framework?: string; sdkClient?: Cli
       const run = track(runId, parentRunId, metadata);
       run.tool = name || tool?.name || "tool";
       run.input = input;
-      await sdk.scanToolCall(run.tool ?? "tool", input, { enforce: enforce(), framework, input, request_id: runId, session_id: run.session_id, agent_id: run.agent_id, agent_type: run.agent_type });
+      await sdk.scanToolCall(run.tool ?? "tool", input, { enforce: enforce(), framework, request_id: runId, session_id: run.session_id, agent_id: run.agent_id, agent_type: run.agent_type });
     },
-    // A callback cannot change the result the model reads, so a warning's `agent_notice` is not added to it.
     async handleToolEnd(output: unknown, runId?: string) {
       const run = forget(runId);
       await sdk.scanToolResult(run.tool || "tool", textify(output) || String(output), { enforce: enforce(), framework, request_id: runId, session_id: run.session_id, agent_id: run.agent_id, agent_type: run.agent_type, input: run.input });
