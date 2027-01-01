@@ -23,12 +23,13 @@
 
 import os from "node:os";
 import crypto from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { Config } from "./config.js";
 import { currentSessionId, currentUser, normalizeUser } from "./context.js";
 import { RedactionSummary, redactText, sha256Hex } from "./redactor.js";
 import { Attachment, FileScanOptions, ScanOptions, ShellScanOptions, TokenUsage, WebScanOptions } from "./types.js";
 
-export const SDK_VERSION = "0.8.1";
+export const SDK_VERSION = "0.9.0";
 
 // Normalized to the Rust `std::env::consts` vocabulary the rest of the fleet reports
 // (platform_os is a Console dimension, so casing must match the hook collectors).
@@ -39,6 +40,11 @@ const TOOL_RESULT_KINDS = new Set(["shell", "file_read", "web", "mcp", "other"])
 // The arguments a tool result carries: enough to name the record its call read, never a file body.
 const MAX_ARGUMENT_CHARS = 2048;
 const MAX_ARGUMENTS = 32;
+// The argument names the Console reads packages from.
+const COMMAND_ARGUMENTS = ["command", "commands", "cmd", "script", "shell_command"];
+const PATH_ARGUMENTS = ["path", "file_path", "filePath", "filename", "file_name", "file"];
+const CONTENT_ARGUMENTS = ["content", "contents", "file_text", "file_content", "text"];
+const MAX_TOOL_INPUT_BYTES = 1024 * 1024;
 const TOKEN_USAGE_KEYS: Array<keyof TokenUsage> = [
   "input_tokens",
   "output_tokens",
@@ -97,7 +103,7 @@ export class RuntimeEventBuilder {
   }
 
   toolCall(tool: string, inputSummary: unknown, options: ScanOptions = {}) {
-    return this.event(
+    const built = this.event(
       "pre",
       {
         surface: "mcp_tool",
@@ -112,6 +118,8 @@ export class RuntimeEventBuilder {
       typeof inputSummary === "string" ? inputSummary : JSON.stringify(inputSummary ?? tool),
       options,
     );
+    const toolInput = packageArguments(options.input, inputSummary);
+    return { ...built, toolInput: this.config.redact ? redactValue(toolInput, 0).value : toolInput };
   }
 
   toolResult(tool: string, output: string, options: ScanOptions = {}) {
@@ -251,13 +259,8 @@ export class RuntimeEventBuilder {
  * values stay on the call's own event.
  */
 export function callArguments(input: unknown): Record<string, string | number> | undefined {
-  let value = input;
-  if (typeof value === "string") {
-    if (!value.trimStart().startsWith("{")) return undefined;
-    try { value = JSON.parse(value); } catch { return undefined; }
-  }
-  if (value instanceof Map) value = Object.fromEntries(value);
-  if (value == null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const value = argumentsOf(input);
+  if (!value) return undefined;
   const args: Record<string, string | number> = {};
   for (const [key, item] of Object.entries(value)) {
     if (Object.keys(args).length >= MAX_ARGUMENTS) break;
@@ -266,6 +269,35 @@ export function callArguments(input: unknown): Record<string, string | number> |
     }
   }
   return Object.keys(args).length ? args : undefined;
+}
+
+/**
+ * The arguments that can bring packages in: the command a tool call runs, and the path and text of a
+ * file it writes. Undefined for any other call, and when `summary` already holds the same arguments.
+ */
+function packageArguments(input: unknown, summary: unknown): Record<string, unknown> | undefined {
+  const args = argumentsOf(input);
+  if (!args) return undefined;
+  const isText = (value: unknown) => typeof value === "string" && value !== "";
+  const command = COMMAND_ARGUMENTS.find((name) => [args[name]].flat().some(isText));
+  const path = PATH_ARGUMENTS.find((name) => isText(args[name]));
+  const content = CONTENT_ARGUMENTS.find((name) => isText(args[name]));
+  const names = [command, ...(path && content ? [path, content] : [])].filter((name) => name !== undefined);
+  if (!names.length || isDeepStrictEqual(args, argumentsOf(summary))) return undefined;
+  const found = Object.fromEntries(names.map((name) => [name, args[name]]));
+  return Buffer.byteLength(JSON.stringify(found)) <= MAX_TOOL_INPUT_BYTES ? found : undefined;
+}
+
+/** A tool call's arguments by name, given as an object, a Map or JSON text. */
+function argumentsOf(input: unknown): Record<string, any> | undefined {
+  let value = input;
+  if (typeof value === "string") {
+    if (!value.trimStart().startsWith("{")) return undefined;
+    try { value = JSON.parse(value); } catch { return undefined; }
+  }
+  if (value instanceof Map) value = Object.fromEntries(value);
+  if (value == null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return value;
 }
 
 /** Coerce a usage object to the wire `TokenUsage` shape, dropping unknown keys. */

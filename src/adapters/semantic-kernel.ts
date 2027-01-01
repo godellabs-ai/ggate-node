@@ -1,6 +1,7 @@
 import { Client } from "../core/client.js";
 import { getClient } from "../index.js";
-import { readModel, textify } from "./common.js";
+import { readModel, textify, withNotices } from "./common.js";
+import type { Decision } from "../core/types.js";
 
 // Semantic Kernel filters are middleware: each receives the context and must hand it on with
 // `next(context)`; the JavaScript kernel renders and invokes with the context it is given, so calling
@@ -22,22 +23,28 @@ export function semanticKernelFilters(options: { framework?: string; sdkClient?:
       const name = context?.function?.metadata?.name || context?.function?.name || "function";
       // Prompt functions are scanned by the render filter; only real tools are tool calls.
       const isPromptFunction = String(context?.function?.constructor?.name ?? "").includes("FromPrompt");
-      if (!isPromptFunction) {
-        await sdk.scanToolCall(name, textify(context?.arguments), { enforce: sdk.config.mode === "sync", framework });
-      }
+      // The kernel's `KernelArguments` holds the arguments one level down.
+      const input = context?.arguments?.arguments ?? context?.arguments;
+      const call = isPromptFunction ? undefined
+        : await sdk.scanToolCall(name, textify(context?.arguments), { enforce: sdk.config.mode === "sync", framework, input });
       await next(context);
-      const scan = async (output: string, completion: any) => {
-        if (!output) return;
+      const scan = async (output: string, completion: any): Promise<Decision | undefined> => {
+        if (!output) return undefined;
         if (isPromptFunction) {
           const model = calledModel(context) ?? readModel(() => completion.modelId);
-          await sdk.scanResponse(output, { enforce: sdk.config.mode === "sync", framework, model });
+          return sdk.scanResponse(output, { enforce: sdk.config.mode === "sync", framework, model });
         }
-        else await sdk.scanToolResult(name, output, { enforce: sdk.config.mode === "sync", framework, input: context?.arguments });
+        return sdk.scanToolResult(name, output, { enforce: sdk.config.mode === "sync", framework, input });
       };
       const value = context?.result?.value;
       // `invokeStreaming` and `invokeStreamingPrompt`: nothing has run yet, not even the prompt's rendering.
+      // The kernel streams to the app only, never to a model, so a streamed result gets no notice.
       if (typeof value?.[Symbol.asyncIterator] === "function") context.result.value = scanAtEnd(value, scan);
-      else await scan(textify(value ?? context?.result), value);
+      else {
+        const result = await scan(textify(value ?? context?.result), value);
+        const told = withNotices(value, call, result);
+        if (told !== value) context.result.value = told;
+      }
     },
   };
 }
@@ -47,7 +54,7 @@ export function semanticKernelFilters(options: { framework?: string; sdkClient?:
  * already reached the app by then, so a block stops what follows but cannot recall them. A stream the
  * app leaves early is closed with it, and not scanned.
  */
-async function* scanAtEnd(stream: AsyncIterable<any>, scan: (text: string, completion: any) => Promise<void>) {
+async function* scanAtEnd(stream: AsyncIterable<any>, scan: (text: string, completion: any) => Promise<unknown>) {
   const answers = new Map<number, string>(); // a model asked for several answers streams them side by side
   let first: any;
   for await (const chunk of stream) {

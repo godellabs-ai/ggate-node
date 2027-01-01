@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { Client } from "../core/client.js";
 import { attachmentFromBytes, attachmentFromPath } from "../core/attachment.js";
-import { Attachment } from "../core/types.js";
+import { Attachment, Decision } from "../core/types.js";
 
 const MEDIA_TYPES = new Set([
   "image_url", "input_image", "image", "file", "input_file", "document", "attachment",
@@ -51,6 +51,34 @@ export function textify(value: unknown): string {
       .join("\n");
   }
   return String(value);
+}
+
+/**
+ * A tool's result with the notices of its scans added as text for the model to read. Without one it is
+ * returned untouched. A notice the result already holds is not repeated: a wrapped tool's result is
+ * scanned again when a wrapped client sends it to the model.
+ */
+export function withNotices<T>(result: T, ...decisions: Array<Decision | undefined>): T | string {
+  const present = textify(result);
+  const notices = new Set<string>();
+  for (const decision of decisions) {
+    const notice = decision?.verdict === "warn" ? decision.agent_notice : undefined;
+    if (notice && !present.includes(notice)) notices.add(notice);
+  }
+  if (!notices.size) return result;
+  const text = [...notices].join("\n\n");
+  if (result == null || result === "") return text;
+  const parts = [result].flat();
+  if (parts.length && parts.every(isContentPart)) return [...parts, { type: "text", text }] as T;
+  return `${typeof result === "string" ? result : jsonText(result)}\n\n${text}`;
+}
+
+function isContentPart(value: any): boolean {
+  return value?.type === "text" || MEDIA_TYPES.has(value?.type);
+}
+
+function jsonText(value: unknown): string {
+  try { return JSON.stringify(value) ?? String(value); } catch { return textify(value); }
 }
 
 export function wrapRunMethods<T extends object>(

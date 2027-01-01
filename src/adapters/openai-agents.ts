@@ -1,6 +1,6 @@
 import { Client } from "../core/client.js";
 import { getClient } from "../index.js";
-import { textify } from "./common.js";
+import { textify, withNotices } from "./common.js";
 
 // The OpenAI Agents SDK (`@openai/agents`) is the maintained successor of Swarm. It calls the model
 // through an OpenAI client, so model calls (every turn, every handoff, with their images and files)
@@ -34,11 +34,12 @@ function wrapTool(tool: any, sdk: Client, framework: string) {
     const name = tool.name || "tool";
     // The model's id for this call, which pairs the call with its result in the Console.
     const callId = (details as any)?.toolCall?.callId;
-    await sdk.scanToolCall(name, textify(input), { enforce: sdk.config.mode === "sync", framework, call_id: callId });
+    const call = await sdk.scanToolCall(name, textify(input), { enforce: sdk.config.mode === "sync", framework, call_id: callId, input });
     const result = await invoke(runContext, input, details);
     const output = textify(result);
-    if (output) await sdk.scanToolResult(name, output, { enforce: sdk.config.mode === "sync", framework, call_id: callId, input });
-    return result;
+    const scanned = output ? await sdk.scanToolResult(name, output, { enforce: sdk.config.mode === "sync", framework, call_id: callId, input }) : undefined;
+    // Text cannot be added to a result that must match a schema.
+    return tool.outputSchema ? result : withNotices(result, call, scanned);
   };
   tool[WRAPPED] = true;
 }

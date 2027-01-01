@@ -83,6 +83,7 @@ export function decisionFromResponse(response: Record<string, any>): Decision {
     matched_policies: response.matched_policies ?? [],
     detection: response.detection ?? undefined,
     detection_url: response.detection_url ?? undefined,
+    agent_notice: response.agent_notice || undefined,
     console_outage_action: outageAction(response.console_outage_action),
     console_outage_fallback: outageAction(response.console_outage_fallback),
     document_intelligence: response.document_intelligence ?? null,

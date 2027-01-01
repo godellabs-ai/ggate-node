@@ -14,7 +14,7 @@ The Python SDK is [godellabs-ai/ggate-python](https://github.com/godellabs-ai/gg
 
 ## Release compatibility
 
-SDK **0.8.1** targets Gödel Gate Console **0.8.1**.
+SDK **0.9.0** targets Gödel Gate Console **0.9.0**.
 Install a release tag rather than the moving default branch. Keep the SDK release selected by your Console when maintaining an older deployment.
 SDK patch releases may advance independently within **0.7.x**. Keep an older SDK release for an older Console and validate minor upgrades together.
 
@@ -85,7 +85,7 @@ Remote attachments are metadata-only, and Microsoft-managed internal execution i
 ## Install
 
 ```bash
-npm install --allow-git=root "git+https://github.com/godellabs-ai/ggate-node.git#v0.8.1"
+npm install --allow-git=root "git+https://github.com/godellabs-ai/ggate-node.git#v0.9.0"
 ```
 
 npm 12 and later block packages from git by default. Add `allow-git=root` to your project's
@@ -250,6 +250,59 @@ Document intelligence can also include `file_classification` (provider-qualified
 `status`, and `gate_sensitivity_available`) and `taxonomy.topic.resolution` (topic uncertainty
 and resolution provenance). An `unavailable` file-classification status is not a clean result.
 
+## Package checks and downloaded files
+
+The Console can look up the packages an agent installs in a vulnerability database, and scan the files
+it downloads for malware. Both need Console 0.9.0 or later, and the policies are off until an
+administrator turns them on in the Console. An older Console ignores the fields described here.
+
+**Packages** are read from install commands (`scanShell`), from dependency files, Dockerfiles and
+similar files the agent writes (`scanFile` with `action: "write"` and `content`), and from tool calls
+and their results. In a tool call, the Console finds the command or the file by its argument name. If
+your input summary is plain text, pass the arguments as `input` too:
+
+```ts
+const decision = await scanToolCall("run_command", "install left-pad", {
+  input: { command: "npm install left-pad@1.0.0" },
+});
+```
+
+Only the command, or the path and content of a written file, is sent from `input`. It is not stored.
+Any other call sends nothing extra, and arguments above 1 MiB are left out. Adapters that scan tool
+calls pass `input` for you.
+
+**Downloaded files** are scanned when you call `scanDownload`, with a path or with the content. Call it
+before the file is opened, unpacked or run:
+
+```ts
+import { scanDownload } from "@ggate/sdk";
+
+const url = "https://example.com/tool.tar.gz";
+await scanDownload({ path: "/tmp/tool.tar.gz" }, { url, enforce: true });
+await scanDownload({ content: bytes, filename: "tool.tar.gz" }, { url, enforce: true });
+```
+
+- The file's bytes are sent even when `GGATE_CAPTURE_FILE_TEXT` is off, because you asked for this file
+  to be scanned. `GGATE_REDACT` masks the URL but not the bytes.
+- At most the first 16 MiB is sent, so a larger file is scanned in part. The size and SHA-256 are those
+  of the whole file.
+- It waits like `scanFile`: in `sync` mode, or with `enforce: true`. In `async` mode the bytes stay in
+  memory until they are sent.
+- A download scan waits up to 30 seconds, or `GGATE_TIMEOUT_MS` if that is longer, because the file has to
+  be uploaded.
+- If the file cannot be read, the SDK logs a warning and sends only its path. The file is then not
+  scanned for malware.
+
+**`decision.agent_notice`** is text for the agent. It is present only when a package or a downloaded
+file alone decided the verdict. On `warn`, the agent is told and decides by itself. On `block`, the
+action is stopped and the agent has to ask the user; the message of `GgateBlockedError` is then the
+notice. A policy set to Monitor returns `pass` without a notice.
+
+In `sync` mode the OpenAI Agents, Semantic Kernel and OpenAI adapters add the notice of a `warn` to the
+tool result the model reads. The other adapters cannot: call `scanToolCall` in your tool and add
+`decision.agent_notice` to what the tool returns. See
+[docs/framework-coverage.md](docs/framework-coverage.md#package-and-download-notices).
+
 ## Latency and failure semantics
 
 Transport failures fail open; missing agent identity and explicit block enforcement can still raise errors:
@@ -281,7 +334,8 @@ Transport failures fail open; missing agent identity and explicit block enforcem
   with capped backoff, and its shutdown flush is deadline-bounded (`GGATE_FLUSH_TIMEOUT_MS`,
   default 3000) so application exit never hangs. Call `flush()` to drain explicitly.
 - **Redaction**: with `GGATE_REDACT` on, known secret patterns are masked before anything leaves
-  the process; the original content hash + mask count travel in the scan's redaction summary.
+  the process; the original content hash + mask count travel in the scan's redaction summary. The bytes
+  of binary attachments and of files passed to `scanDownload` are not masked.
 
 ## Configuration
 
