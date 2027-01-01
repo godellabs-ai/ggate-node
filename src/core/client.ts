@@ -26,17 +26,19 @@
 
 import { discoverWorkloadIdentity } from "./workload-identity.js";
 import { Config } from "./config.js";
-import { attachmentFromPath } from "./attachment.js";
+import { attachmentFromPath, downloadAttachment } from "./attachment.js";
 import fs from "node:fs";
 import { ConsoleTransport, GgateConsoleUnreachableError, GgateTransportError, type TransportLike } from "./console-transport.js";
 import { consoleOutageDecision, decisionFromResponse, failOpenDecision, killSwitchHeld, passDecision } from "./decision.js";
 import { RuntimeEventBuilder, SDK_VERSION } from "./event.js";
 import { DeliveryQueue } from "./queue.js";
-import { ConfigDefaults, Decision, FileScanOptions, ScanOptions, ShellScanOptions, WebScanOptions } from "./types.js";
+import { redactText } from "./redactor.js";
+import { Attachment, ConfigDefaults, Decision, DownloadedFile, DownloadScanOptions, FileScanOptions, ScanOptions, ShellScanOptions, WebScanOptions } from "./types.js";
 
 export class GgateBlockedError extends Error {
   constructor(public readonly decision: Decision) {
-    super(decision.message);
+    // Frameworks often hand this text to the model, so a notice written for the agent comes first.
+    super(decision.agent_notice ?? decision.message);
     this.name = "GgateBlockedError";
   }
 }
@@ -224,6 +226,27 @@ export class Client {
     return this.finish(decision, options.enforce);
   }
 
+  /**
+   * Scan a file the agent downloaded for malware, before it is opened or run. Up to 16 MiB of it is
+   * sent whatever `captureFileText` says, because the caller asked for this file to be scanned.
+   */
+  async scanDownload(file: DownloadedFile, options: DownloadScanOptions): Promise<Decision> {
+    if (!this.config.enabled) return passDecision();
+    const { url, ...metadata } = options;
+    const filename = "path" in file ? file.path : file.filename;
+    let download: Attachment | undefined;
+    try {
+      const chunks = "path" in file ? fs.createReadStream(file.path) : [Buffer.from(file.content as Uint8Array)];
+      download = await downloadAttachment(filename, chunks, this.config.redact ? redactText(url).text : url);
+    } catch (error) {
+      // As in scanFile, a path-only policy scan is still useful.
+      console.warn(`[ggate] downloaded file not scanned for malware: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const { event, redaction } = this.builder.file(filename, { ...metadata, action: "write", content_len: download?.size });
+    const decision = await this.sendOrQueue(event, redaction, this.config.mode === "sync" || Boolean(options.enforce), download && [download]);
+    return this.finish(decision, options.enforce);
+  }
+
   async scanWeb(url: string, options: WebScanOptions = {}): Promise<Decision> {
     const { event, redaction } = this.builder.web(url, options);
     const decision = await this.sendOrQueue(event, redaction, this.config.mode === "sync" || Boolean(options.enforce));
@@ -299,11 +322,11 @@ export class Client {
     return JSON.stringify([event.identity.user?.trim().toLowerCase() ?? null, framework]);
   }
 
-  private async sendOrQueue(event: any, redaction: any, wait: boolean): Promise<Decision> {
+  private async sendOrQueue(event: any, redaction: any, wait: boolean, downloads?: Attachment[]): Promise<Decision> {
     if (!this.config.enabled) return passDecision();
     const identity = await this.workload;
     if (Object.keys(identity).length) event.workload_identity = { ...identity };
-    const request = { op: "scan_text", event, redaction };
+    const request = { op: "scan_text", event, redaction, downloads };
     const subject = this.subject(event);
     if (!wait && !this.locks.has(subject)) {
       this.queue.submit(request);

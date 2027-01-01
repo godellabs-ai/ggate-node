@@ -179,6 +179,11 @@ export interface Decision {
   matched_policies?: PolicySource[];
   detection?: DetectionSummary;
   detection_url?: string;
+  /**
+   * What to tell the agent about a file it downloaded. Present only when that alone decided a `warn`
+   * (the agent decides what to do) or a `block` (it asks the user). Absent from Consoles before 0.9.0.
+   */
+  agent_notice?: string;
   console_outage_action?: "allow" | "block";
   console_outage_fallback?: "allow" | "block";
   /** Present on waited scans when the Console produced document classification. */
@@ -208,6 +213,8 @@ export interface Attachment {
   content_base64?: string;
   truncated?: boolean;
   redaction_count?: number;
+  /** The address a downloaded file came from. */
+  downloaded_from?: string;
 }
 
 /** Token accounting for one model turn (Anthropic naming, matching the wire `TokenUsage`). */
@@ -249,8 +256,10 @@ export interface ScanOptions {
   agent_id?: string;
   agent_type?: string;
   /**
-   * Tool-call/tool-result-only: the harness's id of the tool call (`tool_call_id`, `toolUseId`, ...),
-   * on both the call and its result, so the Console can pair a result with its call.
+   * Tool-result-only: the call's arguments, as an object or its JSON text. Only the top-level
+   * string and number arguments are sent (strings up to 2,048 characters), so the Console can name
+   * the record the call read (a GitHub issue, a Jira ticket) when the output does not. They are
+   * not stored with the result: the call's own scan keeps its arguments.
    */
   call_id?: string;
   /** Tool-call/tool-result-only: MCP server + recognized external service. */
@@ -258,10 +267,16 @@ export interface ScanOptions {
   service?: string;
   server_info?: Record<string, unknown>;
   /**
-   * Tool-result-only: the call's arguments, as an object or its JSON text. Only the top-level
-   * string and number arguments are sent (strings up to 2,048 characters), so the Console can name
-   * the record the call read (a GitHub issue, a Jira ticket) when the output does not. They are
-   * not stored with the result: the call's own scan keeps its arguments.
+   * Tool-call/tool-result-only: the call's arguments, as an object or its JSON text.
+   *
+   * On a call, only the command it runs, or the path and text of the file it writes, are sent, so the
+   * Console can check the packages they add when the input summary has lost the argument names. They
+   * are left out above 1 MiB, and are not stored.
+   *
+   * On a result, only the top-level string and number arguments are sent (strings up to 2,048
+   * characters), so the Console can name the record the call read (a GitHub issue, a Jira ticket)
+   * when the output does not. They are not stored with the result: the call's own scan keeps its
+   * arguments.
    */
   input?: unknown;
   /** Tool-result-only: which kind of tool produced the output. */
@@ -283,6 +298,15 @@ export interface FileScanOptions extends ScanOptions {
   /** Transient text/patch sent for scanning; it is removed by the product retention pass. */
   content?: string;
   content_len?: number;
+  enforce?: boolean;
+}
+
+/** A file the agent downloaded: where it was saved, or its content and name. */
+export type DownloadedFile = { path: string } | { content: Uint8Array | string; filename: string };
+
+export interface DownloadScanOptions extends ScanOptions {
+  /** The address the file came from. */
+  url: string;
   enforce?: boolean;
 }
 

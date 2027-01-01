@@ -6,7 +6,7 @@ import { llamaIndexCallback, wrapLlamaIndexLLM } from "./adapters/llamaindex.js"
 import { semanticKernelFilters } from "./adapters/semantic-kernel.js";
 import { Client } from "./core/client.js";
 import { Microsoft365AgentsMiddleware } from "./adapters/microsoft-365-agents.js";
-import { ConfigOptions, FileScanOptions, ScanOptions, ShellScanOptions, WebScanOptions } from "./core/types.js";
+import { ConfigOptions, DownloadedFile, DownloadScanOptions, FileScanOptions, ScanOptions, ShellScanOptions, WebScanOptions } from "./core/types.js";
 
 let client: Client | undefined;
 
@@ -93,6 +93,10 @@ export function scanFile(filename: string, options: FileScanOptions = {}) {
   return getClient().scanFile(filename, options);
 }
 
+export function scanDownload(file: DownloadedFile, options: DownloadScanOptions) {
+  return getClient().scanDownload(file, options);
+}
+
 export function scanWeb(url: string, options: WebScanOptions = {}) {
   return getClient().scanWeb(url, options);
 }
@@ -132,6 +136,8 @@ export type {
   DetectorMatch,
   DocumentIntelligence,
   DocumentTaxonomy,
+  DownloadedFile,
+  DownloadScanOptions,
   EvidenceProvenance,
   FileScanOptions,
   FileClassification,

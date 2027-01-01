@@ -119,7 +119,7 @@ test("partial responses enforce only a bound Console decision and retain model c
     for (const verdict of ["block", "warn", "pass"]) {
       let calls = 0;
       const reply = { event_id: "this-event", policy_resolved: true, decision: { verdict, message: "policy", fail_open: false },
-        model_status: { state: "partial", attempted: 2, completed: 1 } };
+        model_status: { state: "partial", attempted: 2, completed: 1 }, agent_notice: "tell the agent" };
       const result = await scanWith(async () => { calls++; return Response.json(reply, { status }); }, { id: "this-event" });
       assert.ok(result && typeof result === "object" && "verdict" in result);
       const decision = decisionFromResponse(result);
@@ -128,6 +128,7 @@ test("partial responses enforce only a bound Console decision and retain model c
       assert.equal(decision.blocked, verdict === "block");
       assert.equal(decision.fail_open, verdict !== "block");
       assert.deepEqual(decision.model_status, reply.model_status);
+      assert.equal(decision.agent_notice, reply.agent_notice);
       for (const change of [{ event_id: "other" }, { policy_resolved: false }, { decision: { verdict } }]) {
         const error = await scanWith(async () => Response.json({ ...reply, ...change }, { status }), { id: "this-event" });
         assert.ok(error instanceof GgateTransportError);

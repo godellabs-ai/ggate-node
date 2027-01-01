@@ -60,6 +60,7 @@ function partialScan(body: string, eventId: unknown): Record<string, any> | unde
     model_status: result.model_status ?? { state: "unknown" },
     pipeline_status: result.pipeline_status,
     document_intelligence: result.document_intelligence,
+    agent_notice: result.agent_notice,
   };
 }
 
@@ -86,6 +87,9 @@ const GATEWAY_STATUSES = new Set([502, 503, 504]);
 
 /** A `fetch` and the undici dispatcher it must be called with. */
 type TlsFetch = { fetch: typeof fetch; dispatcher: unknown };
+
+/** Uploading a downloaded file can take much longer than a text scan. */
+const DOWNLOAD_TIMEOUT_MS = 30_000;
 
 export class ConsoleTransport {
   private readonly baseUrl: string;
@@ -172,7 +176,8 @@ export class ConsoleTransport {
           "content-type": "application/json",
           authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ event: request.event, redaction: request.redaction }),
+        signal: AbortSignal.timeout(Math.max(this.config.timeoutMs, request.downloads ? DOWNLOAD_TIMEOUT_MS : 0)),
+        body: JSON.stringify({ event: request.event, redaction: request.redaction, downloads: request.downloads }),
       });
     } catch (error) {
       throw connectionFailure(this.baseUrl, error);

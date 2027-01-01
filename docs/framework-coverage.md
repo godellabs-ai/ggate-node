@@ -55,6 +55,7 @@ conversation.
 - Generated files are captured when they pass through visible file APIs or framework payloads. If a
   framework writes directly to disk without an event or API object, the customer must call
   `scan_file(...)` or attach generated-file metadata manually.
+- Files an agent downloads are scanned for malware only when the application calls `scanDownload(...)`.
 - Python-only frameworks are intentionally not exposed as Node adapters.
 - SDK events emit `agent_source: "agent-framework"`; the precise framework remains in
   `collector.labels.framework` and `source.client` for connector/UI resolution.
